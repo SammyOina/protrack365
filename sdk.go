@@ -171,6 +171,67 @@ type UserInfoResponse struct {
 	Record UserInfo `json:"record"`
 }
 
+// UserListResponse represents the sub-customer list response
+type UserListResponse struct {
+	APIResponse
+	Record []UserInfo `json:"record"`
+}
+
+// MileageData represents mileage information for a device
+type MileageData struct {
+	IMEI    string  `json:"imei"`
+	Mileage float64 `json:"mileage"`
+}
+
+// MileageResponse represents the mileage API response
+type MileageResponse struct {
+	APIResponse
+	Record []MileageData `json:"record"`
+}
+
+// AlertSetting represents a single alert configuration
+type AlertSetting struct {
+	AlertType int    `json:"alerttype"`
+	Threshold string `json:"threshold"`
+	OnStatus  int    `json:"onstatus"`
+}
+
+// AlertSettingsResponse represents the alert settings API response
+type AlertSettingsResponse struct {
+	APIResponse
+	Record []AlertSetting `json:"record"`
+}
+
+// Geofence represents a geofence configuration
+type Geofence struct {
+	ID           int     `json:"id"`
+	GeofenceName string  `json:"geofencename"`
+	AlarmType    int     `json:"alarmtype"`
+	EFenceType   int     `json:"efencetype"`
+	Longitude    float64 `json:"longitude"`
+	Latitude     float64 `json:"latitude"`
+	Radius       int     `json:"radius"`
+	Points       string  `json:"points"`
+}
+
+// GeofenceListResponse represents the geofence list response
+type GeofenceListResponse struct {
+	APIResponse
+	Record []Geofence `json:"record"`
+}
+
+// DeviceGeofenceConfig represents geofence configuration for a device
+type DeviceGeofenceConfig struct {
+	GeofenceID int `json:"id"`
+	Status     int `json:"status"`
+}
+
+// DeviceGeofenceResponse represents the device geofence list response
+type DeviceGeofenceResponse struct {
+	APIResponse
+	Record []DeviceGeofenceConfig `json:"record"`
+}
+
 // AlarmType constants
 const (
 	AlarmTypeSOS               = 1
@@ -200,6 +261,23 @@ const (
 	AlarmTypeSharpTurn         = 25
 	AlarmTypeDoorOpen          = 26
 	AlarmTypeDoorClose         = 27
+	AlarmTypeOffline           = 28
+	AlarmTypeEngineIdle        = 29
+	AlarmTypeParking           = 30
+	AlarmTypeOilLeak           = 31
+	AlarmTypeOilTheft          = 32
+	AlarmTypeJamming           = 33
+	AlarmTypeRestrictedDriving = 34
+	AlarmTypeLowTemperature    = 35
+	AlarmTypeHighTemperature   = 36
+	AlarmTypeDumpSwitchOn      = 37
+	AlarmTypeDumpSwitchOff     = 38
+	AlarmTypeArm               = 39
+	AlarmTypeRollover          = 40
+	AlarmTypeFatigueDriving    = 41
+	AlarmTypeLackBreakFatigue  = 42
+	AlarmTypeLowOil            = 43
+	AlarmTypeLowExternalBat    = 44
 )
 
 // Command constants
@@ -510,9 +588,16 @@ func (c *Client) WaitForCommandCompletion(accessToken, imei, command string) (*C
 }
 
 // GetDeviceList retrieves the list of devices (maximum 500 devices)
-func (c *Client) GetDeviceList(accessToken string) (*DeviceListResponse, error) {
+// type: 1-all (default), 2-online, 3-offline
+func (c *Client) GetDeviceList(accessToken, account string, deviceType int) (*DeviceListResponse, error) {
 	params := url.Values{
 		"access_token": {accessToken},
+	}
+	if account != "" {
+		params.Set("account", account)
+	}
+	if deviceType > 0 {
+		params.Set("type", strconv.Itoa(deviceType))
 	}
 
 	body, err := c.makeRequest("GET", "/api/device/list", params)
@@ -789,7 +874,379 @@ func GetAlarmTypeName(alarmType int) string {
 		return "Door Open Alarm"
 	case AlarmTypeDoorClose:
 		return "Door Close Alarm"
+	case AlarmTypeOffline:
+		return "Offline Alarm"
+	case AlarmTypeEngineIdle:
+		return "Engine Idle Alarm"
+	case AlarmTypeParking:
+		return "Parking Alarm"
+	case AlarmTypeOilLeak:
+		return "Oil Leak Alert"
+	case AlarmTypeOilTheft:
+		return "Oil Theft Alert"
+	case AlarmTypeJamming:
+		return "Jamming Alarm"
+	case AlarmTypeRestrictedDriving:
+		return "Restricted Driving Alarm"
+	case AlarmTypeLowTemperature:
+		return "Low Temperature Alarm"
+	case AlarmTypeHighTemperature:
+		return "High Temperature Alarm"
+	case AlarmTypeDumpSwitchOn:
+		return "Dump Switch On Alarm"
+	case AlarmTypeDumpSwitchOff:
+		return "Dump Switch Off Alarm"
+	case AlarmTypeArm:
+		return "Arm Alarm"
+	case AlarmTypeRollover:
+		return "Rollover Alarm"
+	case AlarmTypeFatigueDriving:
+		return "Fatigue Driving Alarm"
+	case AlarmTypeLackBreakFatigue:
+		return "Lack Break Fatigue Driving Alarm"
+	case AlarmTypeLowOil:
+		return "Low Oil Alarm"
+	case AlarmTypeLowExternalBat:
+		return "Low External Battery Alarm"
 	default:
 		return "Unknown Alarm"
 	}
+}
+
+// GetMileageReport retrieves total distance traveled by devices in a given interval
+func (c *Client) GetMileageReport(accessToken string, imeis []string, beginTime, endTime int64) (*MileageResponse, error) {
+	params := url.Values{
+		"access_token": {accessToken},
+		"imeis":        {strings.Join(imeis, ",")},
+		"begintime":    {strconv.FormatInt(beginTime, 10)},
+		"endtime":      {strconv.FormatInt(endTime, 10)},
+	}
+
+	body, err := c.makeRequest("GET", "/api/device/mileage", params)
+	if err != nil {
+		return nil, err
+	}
+
+	var response MileageResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return nil, fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return &response, nil
+}
+
+// SendBroadcastMessage sends a message to multiple accounts
+func (c *Client) SendBroadcastMessage(accessToken string, accounts []string, content string) error {
+	if len(content) > 300 {
+		return fmt.Errorf("content exceeds maximum length of 300 characters")
+	}
+
+	params := url.Values{
+		"access_token": {accessToken},
+		"accounts":     {strings.Join(accounts, ",")},
+		"content":      {content},
+	}
+
+	body, err := c.makeRequest("POST", "/api/message/send", params)
+	if err != nil {
+		return err
+	}
+
+	var response APIResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return nil
+}
+
+// GetSubCustomerList retrieves the list of sub-customers
+func (c *Client) GetSubCustomerList(accessToken, account string) (*UserListResponse, error) {
+	params := url.Values{
+		"access_token": {accessToken},
+	}
+	if account != "" {
+		params.Set("account", account)
+	}
+
+	body, err := c.makeRequest("GET", "/api/user/list", params)
+	if err != nil {
+		return nil, err
+	}
+
+	var response UserListResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return nil, fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return &response, nil
+}
+
+// SetUserPassword sets a new password for a user account
+func (c *Client) SetUserPassword(accessToken, account, password string) error {
+	// Password must be 32-char lowercase MD5 hash
+	passwordHash := fmt.Sprintf("%x", md5.Sum([]byte(password)))
+
+	params := url.Values{
+		"access_token": {accessToken},
+		"account":      {account},
+		"password":     {passwordHash},
+	}
+
+	body, err := c.makeRequest("POST", "/api/user/password/set", params)
+	if err != nil {
+		return err
+	}
+
+	var response APIResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return nil
+}
+
+// GetDeviceAlertSettings retrieves alarm settings for a device
+func (c *Client) GetDeviceAlertSettings(accessToken, imei string) (*AlertSettingsResponse, error) {
+	params := url.Values{
+		"access_token": {accessToken},
+		"imei":         {imei},
+	}
+
+	body, err := c.makeRequest("GET", "/api/device/alertsettings/get", params)
+	if err != nil {
+		return nil, err
+	}
+
+	var response AlertSettingsResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return nil, fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return &response, nil
+}
+
+// SetDeviceAlertSettings modifies alarm settings for a device
+func (c *Client) SetDeviceAlertSettings(accessToken, imei string, settings []AlertSetting) error {
+	settingsJSON, err := json.Marshal(settings)
+	if err != nil {
+		return fmt.Errorf("failed to marshal settings: %w", err)
+	}
+
+	params := url.Values{
+		"access_token":  {accessToken},
+		"imei":          {imei},
+		"alertsettings": {string(settingsJSON)},
+	}
+
+	body, err := c.makeRequest("POST", "/api/device/alertsettings/set", params)
+	if err != nil {
+		return err
+	}
+
+	var response APIResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return nil
+}
+
+// GetGeofenceList retrieves geofences for an account
+func (c *Client) GetGeofenceList(accessToken, account string, pageNumber, pageSize int) (*GeofenceListResponse, error) {
+	params := url.Values{
+		"access_token": {accessToken},
+		"account":      {account},
+		"pagenumber":   {strconv.Itoa(pageNumber)},
+		"pagesize":     {strconv.Itoa(pageSize)},
+	}
+
+	body, err := c.makeRequest("GET", "/api/geofence/list", params)
+	if err != nil {
+		return nil, err
+	}
+
+	var response GeofenceListResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return nil, fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return &response, nil
+}
+
+// DeleteGeofence deletes a geofence by ID
+func (c *Client) DeleteGeofence(accessToken string, geofenceID int) error {
+	params := url.Values{
+		"access_token": {accessToken},
+		"id":           {strconv.Itoa(geofenceID)},
+	}
+
+	body, err := c.makeRequest("GET", "/api/geofence/delete", params)
+	if err != nil {
+		return err
+	}
+
+	var response APIResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return nil
+}
+
+// GetDeviceGeofences retrieves geofences associated with a device
+func (c *Client) GetDeviceGeofences(accessToken, imei string) (*DeviceGeofenceResponse, error) {
+	params := url.Values{
+		"access_token": {accessToken},
+		"imei":         {imei},
+	}
+
+	body, err := c.makeRequest("GET", "/api/device/geofence", params)
+	if err != nil {
+		return nil, err
+	}
+
+	var response DeviceGeofenceResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return nil, fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return &response, nil
+}
+
+// SetDeviceGeofences associates geofences with devices
+func (c *Client) SetDeviceGeofences(accessToken string, imeis []string, configs []DeviceGeofenceConfig) error {
+	configsJSON, err := json.Marshal(configs)
+	if err != nil {
+		return fmt.Errorf("failed to marshal configs: %w", err)
+	}
+
+	params := url.Values{
+		"access_token":    {accessToken},
+		"imeis":           {strings.Join(imeis, ",")},
+		"geofenceconfigs": {string(configsJSON)},
+	}
+
+	body, err := c.makeRequest("POST", "/api/device/geofence/set", params)
+	if err != nil {
+		return err
+	}
+
+	var response APIResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return nil
+}
+
+// CreateGeofenceV2 creates a circle or polygon geofence
+// eFenceType: 2-circle, 3-polygon
+func (c *Client) CreateGeofenceV2(accessToken, account, name string, alarmType, eFenceType int, longitude, latitude float64, radius int, points string) error {
+	params := url.Values{
+		"access_token": {accessToken},
+		"account":      {account},
+		"geofencename": {name},
+		"alarmtype":    {strconv.Itoa(alarmType)},
+		"efencetype":   {strconv.Itoa(eFenceType)},
+	}
+
+	if eFenceType == 2 {
+		params.Set("longitude", strconv.FormatFloat(longitude, 'f', -1, 64))
+		params.Set("latitude", strconv.FormatFloat(latitude, 'f', -1, 64))
+		params.Set("radius", strconv.Itoa(radius))
+	} else if eFenceType == 3 {
+		params.Set("points", points)
+	}
+
+	body, err := c.makeRequest("POST", "/api/geofence/create2", params)
+	if err != nil {
+		return err
+	}
+
+	var response APIResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return nil
+}
+
+// ModifyGeofence modifies an existing geofence
+func (c *Client) ModifyGeofence(accessToken string, geofenceID int, name string, alarmType, eFenceType int, longitude, latitude float64, radius int, points string) error {
+	params := url.Values{
+		"access_token": {accessToken},
+		"id":           {strconv.Itoa(geofenceID)},
+		"geofencename": {name},
+		"alarmtype":    {strconv.Itoa(alarmType)},
+		"efencetype":   {strconv.Itoa(eFenceType)},
+	}
+
+	if eFenceType == 2 {
+		params.Set("longitude", strconv.FormatFloat(longitude, 'f', -1, 64))
+		params.Set("latitude", strconv.FormatFloat(latitude, 'f', -1, 64))
+		params.Set("radius", strconv.Itoa(radius))
+	} else if eFenceType == 3 {
+		params.Set("points", points)
+	}
+
+	body, err := c.makeRequest("POST", "/api/geofence/edit", params)
+	if err != nil {
+		return err
+	}
+
+	var response APIResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Code != 0 {
+		return fmt.Errorf("API error (code %d): %s", response.Code, response.Message)
+	}
+
+	return nil
 }
